@@ -1,0 +1,62 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function isVerified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function validName(name) {
+      return name is string && name.size() > 0 && name.size() <= 80;
+    }
+
+    function validWorkout(data) {
+      return data.keys().hasOnly([
+          'userId', 'type', 'durationMinutes', 'distanceKm', 'date', 'notes', 'createdAt'
+        ])
+        && data.type in ['Running', 'Walking', 'Cycling', 'Weight Training', 'Football', 'Other']
+        && data.durationMinutes is int
+        && data.durationMinutes > 0
+        && (data.distanceKm == null || (
+          data.type in ['Running', 'Walking', 'Cycling']
+          && data.distanceKm is number
+          && data.distanceKm >= 0
+        ))
+        && data.date is timestamp
+        && data.notes is string
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{uid} {
+      allow get: if isOwner(uid);
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['name', 'email', 'createdAt'])
+        && validName(request.resource.data.name)
+        && request.resource.data.email is string
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if isOwner(uid) && isVerified()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+        && validName(request.resource.data.name);
+    }
+
+    match /workouts/{workoutId} {
+      allow read, delete: if isVerified() && isOwner(resource.data.userId);
+
+      allow create: if isVerified()
+        && isOwner(request.resource.data.userId)
+        && validWorkout(request.resource.data)
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if isVerified() && isOwner(resource.data.userId)
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && validWorkout(request.resource.data);
+    }
+  }
+}
